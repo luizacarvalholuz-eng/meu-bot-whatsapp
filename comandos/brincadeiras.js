@@ -2,7 +2,7 @@ const levels = new Map();
 const casamentos = new Map();
 const amigoSecreto = new Map();
 
-function getMencao(m, sender) {
+function getMencao(m) {
     const ctx = m.message.extendedTextMessage?.contextInfo;
     return ctx?.mentionedJid?.[0] || ctx?.participant || null;
 }
@@ -12,7 +12,13 @@ function tag(jid) {
 }
 
 async function comandosBrincadeiras(sock, m, from, sender, comando, texto, args, responder) {
-    // Sistema automático de XP por mensagem    switch (comando) {
+    const xpAtual = (levels.get(sender) || 0) + Math.floor(Math.random() * 15) + 5;
+    levels.set(sender, xpAtual);
+
+    const alvo = getMencao(m);
+    const enviarMarcado = (txt, mencoes = []) => sock.sendMessage(from, { text: txt, mentions: mencoes }, { quoted: m });
+
+    switch (comando) {
         case 'ship': {
             const mencoes = m.message.extendedTextMessage?.contextInfo?.mentionedJid || [];
             const p1 = mencoes[0] || sender;
@@ -64,12 +70,6 @@ async function comandosBrincadeiras(sock, m, from, sender, comando, texto, args,
             break;
         }
 
-
-    const xpAtual = (levels.get(sender) || 0) + Math.floor(Math.random() * 15) + 5;
-    levels.set(sender, xpAtual);
-
-    const alvo = getMencao(m, sender);
-    const enviarMarcado = (txt, mencoes = []) => sock.sendMessage(from, { text: txt, mentions: mencoes }, { quoted: m });
         case 'piada': {
             const piadas = [
                 'O que o pato disse para a pata? Vem quá!',
@@ -121,11 +121,17 @@ async function comandosBrincadeiras(sock, m, from, sender, comando, texto, args,
             break;
         }
 
-        case 'divorcio': {
+        case 'divorcio':
+        case 'divorciar': {
             const par = casamentos.get(sender);
             if (!par) return responder('Você nem está casado(a)!');
             casamentos.delete(sender);
-            casamentos        case 'amigosecreto': {
+            casamentos.delete(par);
+            await enviarMarcado(`💔 ${tag(sender)} pediu divórcio de ${tag(par)}.`, [sender, par]);
+            break;
+        }
+
+        case 'amigosecreto': {
             if (!from.endsWith('@g.us')) return responder('Use em um grupo!');
             const sub = args[0]?.toLowerCase();
             const lista = amigoSecreto.get(from) || [];
@@ -174,10 +180,3 @@ async function comandosBrincadeiras(sock, m, from, sender, comando, texto, args,
 }
 
 module.exports = { comandosBrincadeiras };
-.delete(par);
-            await enviarMarcado(`💔 ${tag(sender)} pediu divórcio de ${tag(par)}.`, [sender, par]);
-            break;
-        }
-
-
-
