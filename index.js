@@ -10,9 +10,21 @@ const fs = require('fs-extra');
 const path = require('path');
 const http = require('http');
 
+let ultimoCodigo = 'Aguardando geração... Recarregue a página em 5 segundos.';
+let statusBot = 'Desconectado';
+
 http.createServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/plain' });
-    res.end('Bot WhatsApp Online!');
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`
+        <body style="font-family:sans-serif;text-align:center;padding:40px;background:#111;color:#fff;">
+            <h2>🤖 Bot WhatsApp Online</h2>
+            <p>Status: <b>${statusBot}</b></p>
+            <div style="font-size:32px;letter-spacing:4px;background:#222;padding:20px;border-radius:12px;margin:20px auto;max-width:320px;">
+                ${ultimoCodigo}
+            </div>
+            <button onclick="location.reload()" style="padding:12px 24px;font-size:16px;border-radius:8px;cursor:pointer;">🔄 Atualizar Código</button>
+        </body>
+    `);
 }).listen(process.env.PORT || 8000);
 
 const { comandosFigurinhas } = require('./comandos/figurinhas');
@@ -25,8 +37,10 @@ const { comandosInfo, registrarBotAtivo } = require('./comandos/info');
 const PREFIXOS = ['/', '!', '.', '#', '-', '*', '$', '+', '&', '%', '?', '~', '^', '='];
 if (!fs.existsSync('./sessoes')) fs.mkdirSync('./sessoes');
 const aguardandoNumero = new Map();
+
 async function iniciarSessao(pastaSessao, numeroParaParear = null, jidSolicitante = null, sockPrincipal = null) {
     const caminho = path.join('./sessoes', pastaSessao);
+    fs.ensureDirSync(caminho);
     const { state, saveCreds } = await useMultiFileAuthState(caminho);
     const { version } = await fetchLatestBaileysVersion();
 
@@ -46,10 +60,10 @@ async function iniciarSessao(pastaSessao, numeroParaParear = null, jidSolicitant
         setTimeout(async () => {
             try {
                 const code = await sock.requestPairingCode(numLimpo);
-                const msgCodigo = `🔑 *CÓDIGO DE PAREAMENTO:* ${code}`;
-                console.log(`\n==============================\n${msgCodigo}\n==============================\n`);
+                if (pastaSessao === 'principal') ultimoCodigo = code;
+                console.log(`\n==============================\n🔑 CÓDIGO DE PAREAMENTO: ${code}\n==============================\n`);
                 if (sockPrincipal && jidSolicitante) {
-                    await sockPrincipal.sendMessage(jidSolicitante, { text: msgCodigo });
+                    await sockPrincipal.sendMessage(jidSolicitante, { text: `🔑 *CÓDIGO DE PAREAMENTO:* ${code}` });
                 }
             } catch (err) {
                 console.error('Erro ao gerar código:', err);
@@ -62,13 +76,19 @@ async function iniciarSessao(pastaSessao, numeroParaParear = null, jidSolicitant
     sock.ev.on('connection.update', (update) => {
         const { connection, lastDisconnect } = update;
         if (connection === 'close') {
+            if (pastaSessao === 'principal') statusBot = 'Reconectando...';
             const statusCode = lastDisconnect?.error?.output?.statusCode;
             if (statusCode !== DisconnectReason.loggedOut) {
                 iniciarSessao(pastaSessao, numeroParaParear);
             } else {
-                fs.removeSync(caminho);
+                fs.emptyDirSync(caminho);
+                iniciarSessao(pastaSessao, numeroParaParear);
             }
         } else if (connection === 'open') {
+            if (pastaSessao === 'principal') {
+                statusBot = 'Conectado ✅';
+                ultimoCodigo = 'CONECTADO!';
+            }
             const jidBot = sock.user.id.split(':')[0] + '@s.whatsapp.net';
             if (registrarBotAtivo) registrarBotAtivo(jidBot, true);
             console.log(`✅ Sessão [${pastaSessao}] conectada!`);
@@ -88,7 +108,6 @@ async function iniciarSessao(pastaSessao, numeroParaParear = null, jidSolicitant
         const sender = m.key.fromMe ? myJid : (isGroup ? m.key.participant : from);
         const body = m.message.conversation || m.message.extendedTextMessage?.text || m.message.imageMessage?.caption || m.message.videoMessage?.caption || '';
 
-        // Responde a todo mundo e também aos seus próprios comandos (evitando loop nas respostas do bot)
         if (m.key.fromMe && !PREFIXOS.some(p => body.startsWith(p)) && !aguardandoNumero.has(from)) return;
 
         const responder = (txt, mentions = []) => sock.sendMessage(from, { text: txt, mentions }, { quoted: m });
@@ -147,8 +166,8 @@ async function iniciarSessao(pastaSessao, numeroParaParear = null, jidSolicitant
 }
 
 async function iniciarTudo() {
-    const NUMERO_PRINCIPAL = process.env.NUMERO_BOT || '';
-    await iniciarSessao('principal', NUMERO_PRINCIPAL || null);
+    const NUMERO_PRINCIPAL = process.env.NUMERO_BOT || '5521987840357';
+    await iniciarSessao('principal', NUMERO_PRINCIPAL);
 
     const pastas = fs.readdirSync('./sessoes');
     for (const pasta of pastas) {
