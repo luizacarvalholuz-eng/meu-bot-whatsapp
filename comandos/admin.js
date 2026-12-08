@@ -168,3 +168,186 @@ async function comandosAdmin(sock, m, from, sender, comando, texto, args, respon
             });
             break;
         }
+        case 'antilink': {
+            cfg.antilink = args[0] === 'on';
+            await responder(`🔗 Anti-link *${cfg.antilink ? 'ATIVADO' : 'DESATIVADO'}*.`);
+            break;
+        }
+
+        case 'antifake': {
+            cfg.antifake = args[0] === 'on';
+            await responder(`🚫 Anti-fake (bloqueia DDI fora do +55) *${cfg.antifake ? 'ATIVADO' : 'DESATIVADO'}*.`);
+            break;
+        }
+
+        case 'antipalavra': case 'antipalavrao': {
+            cfg.antipalavra = args[0] === 'on';
+            await responder(`🤬 Anti-palavrão *${cfg.antipalavra ? 'ATIVADO' : 'DESATIVADO'}*.`);
+            break;
+        }
+
+        case 'addpalavra': {
+            if (!texto) return responder('Use: `/addpalavra palavra1, palavra2`');
+            const lista = palavrasProibidas.get(from) || [];
+            texto.split(',').map(p => p.trim().toLowerCase()).forEach(p => { if (p && !lista.includes(p)) lista.push(p); });
+            palavrasProibidas.set(from, lista);
+            await responder(`✅ Palavras proibidas atualizadas (${lista.length}).`);
+            break;
+        }
+
+        case 'rmpalavra': case 'delpalavra': {
+            const lista = (palavrasProibidas.get(from) || []).filter(p => p !== texto.trim().toLowerCase());
+            palavrasProibidas.set(from, lista);
+            await responder('✅ Palavra removida da lista.');
+            break;
+        }
+
+        case 'palavras': {
+            const lista = palavrasProibidas.get(from) || [];
+            await responder(lista.length ? `🤬 *Palavras proibidas:* ${lista.join(', ')}` : 'Nenhuma palavra proibida.');
+            break;
+        }
+
+        case 'bemvindo': case 'boasvindas': case 'bv': {
+            cfg.bemvindo = args[0] === 'on';
+            const custom = args.slice(1).join(' ');
+            if (custom) cfg.msgBemvindo = custom;
+            await responder(`👋 Boas-vindas *${cfg.bemvindo ? 'ATIVADO' : 'DESATIVADO'}*.`);
+            break;
+        }
+
+        case 'saida': case 'adeus': {
+            cfg.saida = args[0] === 'on';
+            const custom = args.slice(1).join(' ');
+            if (custom) cfg.msgSaida = custom;
+            await responder(`🚪 Aviso de saída *${cfg.saida ? 'ATIVADO' : 'DESATIVADO'}*.`);
+            break;
+        }
+
+        case 'soadm': case 'soadmins': {
+            cfg.soadm = args[0] === 'on';
+            await responder(`👮 Modo Só Admins *${cfg.soadm ? 'ATIVADO' : 'DESATIVADO'}*.`);
+            break;
+        }
+
+        case 'bot': {
+            cfg.botAtivo = args[0] !== 'off';
+            await responder(`🤖 Bot neste grupo está *${cfg.botAtivo ? 'LIGADO' : 'DESLIGADO'}*.`);
+            break;
+        }
+
+        case 'autosticker': case 'autofig': {
+            cfg.autosticker = args[0] === 'on';
+            await responder(`🖼️ Auto-sticker *${cfg.autosticker ? 'ATIVADO' : 'DESATIVADO'}*.`);
+            break;
+        }
+
+        case 'setregras': {
+            if (!texto) return responder('Use: `/setregras suas regras aqui`');
+            cfg.regras = texto;
+            await responder('✅ Regras do grupo salvas!');
+            break;
+        }
+
+        case 'maxadv': {
+            const n = parseInt(texto);
+            if (!n || n < 1) return responder('Use: `/maxadv 3`');
+            cfg.maxAdv = n;
+            await responder(`⚠️ Limite de advertências definido para *${n}*.`);
+            break;
+        }
+
+        case 'adv': case 'advertir': case 'warn': {
+            if (!alvo) return responder('Marque alguém para advertir: `/adv @pessoa motivo`');
+            const chave = `${from}_${alvo}`;
+            const atual = (advertencias.get(chave) || 0) + 1;
+            advertencias.set(chave, atual);
+
+            if (atual >= cfg.maxAdv && isBotAdmin && !admins.includes(alvo)) {
+                advertencias.delete(chave);
+                await sock.groupParticipantsUpdate(from, [alvo], 'remove');
+                return sock.sendMessage(from, { text: `🚫 ${tag(alvo)} atingiu *${cfg.maxAdv}/${cfg.maxAdv}* advertências e foi removido(a)!`, mentions: [alvo] });
+            }
+            await sock.sendMessage(from, { text: `⚠️ ${tag(alvo)} recebeu uma advertência (*${atual}/${cfg.maxAdv}*).`, mentions: [alvo] });
+            break;
+        }
+
+        case 'rmadv': case 'unwarn': {
+            if (!alvo) return responder('Marque alguém: `/rmadv @pessoa`');
+            const chave = `${from}_${alvo}`;
+            const atual = Math.max(0, (advertencias.get(chave) || 0) - 1);
+            advertencias.set(chave, atual);
+            await sock.sendMessage(from, { text: `✅ Advertência removida de ${tag(alvo)} (*${atual}/${cfg.maxAdv}*).`, mentions: [alvo] });
+            break;
+        }
+
+        case 'zeraradv': {
+            if (!alvo) return responder('Marque alguém: `/zeraradv @pessoa`');
+            advertencias.delete(`${from}_${alvo}`);
+            await sock.sendMessage(from, { text: `✨ Advertências de ${tag(alvo)} zeradas!`, mentions: [alvo] });
+            break;
+        }
+
+        case 'advs': {
+            const pessoa = alvo || sender;
+            const atual = advertencias.get(`${from}_${pessoa}`) || 0;
+            await sock.sendMessage(from, { text: `⚠️ ${tag(pessoa)} possui *${atual}/${cfg.maxAdv}* advertência(s).`, mentions: [pessoa] });
+            break;
+        }
+
+        case 'mute': case 'silenciar': {
+            if (!alvo || admins.includes(alvo)) return responder('Marque um membro comum para silenciar.');
+            const set = mutados.get(from) || new Set();
+            set.add(alvo);
+            mutados.set(from, set);
+            await sock.sendMessage(from, { text: `🔇 ${tag(alvo)} foi silenciado(a). Suas mensagens serão apagadas.`, mentions: [alvo] });
+            break;
+        }
+
+        case 'desmute': case 'dessilenciar': {
+            if (!alvo) return responder('Marque alguém para tirar do mute.');
+            const set = mutados.get(from) || new Set();
+            set.delete(alvo);
+            await sock.sendMessage(from, { text: `🔊 ${tag(alvo)} já pode falar novamente.`, mentions: [alvo] });
+            break;
+        }
+
+        case 'mutados': {
+            const set = mutados.get(from) || new Set();
+            if (!set.size) return responder('Ninguém está silenciado neste grupo.');
+            await sock.sendMessage(from, { text: `🔇 *Silenciados:*\n${[...set].map(tag).join('\n')}`, mentions: [...set] });
+            break;
+        }
+
+        case 'anotar': case 'nota': {
+            if (!texto) return responder('Use: `/anotar texto da anotação`');
+            const lista = notasGrupo.get(from) || [];
+            lista.push(texto);
+            notasGrupo.set(from, lista);
+            await responder(`📌 Anotação *#${lista.length}* salva! Veja com \`/notas\`.`);
+            break;
+        }
+
+        case 'rmnota': case 'delnota': {
+            const idx = parseInt(texto) - 1;
+            const lista = notasGrupo.get(from) || [];
+            if (isNaN(idx) || !lista[idx]) return responder('Número de anotação inválido.');
+            lista.splice(idx, 1);
+            notasGrupo.set(from, lista);
+            await responder('🗑️ Anotação apagada!');
+            break;
+        }
+
+        case 'listanegra': {
+            const set = listaNegra.get(from) || new Set();
+            const sub = args[0]?.toLowerCase();
+            const num = (alvo || args[1] || '').replace(/\D/g, '') + '@s.whatsapp.net';
+            if (sub === 'add' && num.length > 15) { set.add(num); listaNegra.set(from, set); return responder('🚫 Adicionado à lista negra.'); }
+            if (sub === 'rm') { set.delete(num); return responder('✅ Removido da lista negra.'); }
+            await responder('Use: `/listanegra add @pessoa` ou `/listanegra rm @pessoa`');
+            break;
+        }
+    }
+}
+
+module.exports = { comandosAdmin, getConfig, mutados, palavrasProibidas, listaNegra };
