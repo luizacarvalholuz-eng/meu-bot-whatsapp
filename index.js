@@ -10,18 +10,16 @@ const fs = require('fs-extra');
 const path = require('path');
 const http = require('http');
 
-// Servidor HTTP obrigatório para nuvem (Koyeb / Render)
 http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end('Bot WhatsApp Online!');
 }).listen(process.env.PORT || 8000);
 
-// Importa os módulos da pasta ./comandos/
 const { comandosFigurinhas } = require('./comandos/figurinhas');
 const { comandosBrincadeiras } = require('./comandos/brincadeiras');
 const { comandosJogos } = require('./comandos/jogos');
 const { comandosUtilidades } = require('./comandos/utilidades');
-const { comandosAdmin, getConfig, mutados, palavrasProibidas } = require('./comandos/admin');
+const { comandosAdmin, getConfig, mutados } = require('./comandos/admin');
 const { comandosInfo, registrarBotAtivo } = require('./comandos/info');
 
 const PREFIXOS = ['/', '!', '.', '#', '-', '*', '$', '+', '&', '%', '?', '~', '^', '='];
@@ -48,7 +46,7 @@ async function iniciarSessao(pastaSessao, numeroParaParear = null, jidSolicitant
         setTimeout(async () => {
             try {
                 const code = await sock.requestPairingCode(numLimpo);
-                const msgCodigo = `🔑 *CÓDIGO DE PAREAMENTO:* \`${code}\``;
+                const msgCodigo = `🔑 *CÓDIGO DE PAREAMENTO:* ${code}`;
                 console.log(`\n==============================\n${msgCodigo}\n==============================\n`);
                 if (sockPrincipal && jidSolicitante) {
                     await sockPrincipal.sendMessage(jidSolicitante, { text: msgCodigo });
@@ -82,15 +80,19 @@ async function iniciarSessao(pastaSessao, numeroParaParear = null, jidSolicitant
 
     sock.ev.on('messages.upsert', async ({ messages }) => {
         const m = messages[0];
-        if (!m.message || m.key.fromMe) return;
+        if (!m.message) return;
 
         const from = m.key.remoteJid;
         const isGroup = from.endsWith('@g.us');
-        const sender = isGroup ? m.key.participant : from;
+        const myJid = sock.user.id.split(':')[0] + '@s.whatsapp.net';
+        const sender = m.key.fromMe ? myJid : (isGroup ? m.key.participant : from);
         const body = m.message.conversation || m.message.extendedTextMessage?.text || m.message.imageMessage?.caption || m.message.videoMessage?.caption || '';
+
+        // Responde a todo mundo e também aos seus próprios comandos (evitando loop nas respostas do bot)
+        if (m.key.fromMe && !PREFIXOS.some(p => body.startsWith(p)) && !aguardandoNumero.has(from)) return;
+
         const responder = (txt, mentions = []) => sock.sendMessage(from, { text: txt, mentions }, { quoted: m });
 
-        // Fluxo /conectar no privado
         if (!isGroup && aguardandoNumero.has(from) && !PREFIXOS.some(p => body.startsWith(p))) {
             const numLimpo = body.replace(/[^0-9]/g, '');
             if (numLimpo.length >= 12) {
@@ -103,7 +105,6 @@ async function iniciarSessao(pastaSessao, numeroParaParear = null, jidSolicitant
             return;
         }
 
-        // Filtros básicos de grupo (Mute, Anti-link, Auto-sticker)
         let cfg = null;
         let isAdmin = false;
         let groupMetadata = null;
@@ -113,8 +114,8 @@ async function iniciarSessao(pastaSessao, numeroParaParear = null, jidSolicitant
             const admins = groupMetadata.participants.filter(p => p.admin).map(p => p.id);
             isAdmin = admins.includes(sender);
 
-            if (mutados.get(from)?.has(sender)) return sock.sendMessage(from, { delete: m.key });
-            if (cfg.antilink && !isAdmin && /(https?:\/\/|chat\.whatsapp\.com)/i.test(body)) {
+            if (!m.key.fromMe && mutados.get(from)?.has(sender)) return sock.sendMessage(from, { delete: m.key });
+            if (!m.key.fromMe && cfg.antilink && !isAdmin && /(https?:\/\/|chat\.whatsapp\.com)/i.test(body)) {
                 return sock.sendMessage(from, { delete: m.key });
             }
             if (cfg.autosticker && (m.message.imageMessage || m.message.videoMessage) && !PREFIXOS.some(p => body.startsWith(p))) {
