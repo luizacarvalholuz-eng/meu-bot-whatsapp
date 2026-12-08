@@ -1,130 +1,124 @@
-        case 'notas': case 'anotacoes': {
-            const lista = notasGrupo.get(from) || [];
-            if (!lista.length) return responder('📭 Nenhuma anotação salva. Use `/anotar texto` para criar.');
-            await responder(`📝 *ANOTAÇÕES DO GRUPO:*\n\n${lista.map((n, i) => `*${i + 1}.* ${n}`).join('\n')}`);
+const axios = require('axios');
+const yts = require('yt-search');
+const ytdl = require('@distube/ytdl-core');
+const fs = require('fs');
+const { exec } = require('child_process');
+const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
+
+const notasGrupo = new Map();
+const listaAfk = new Map();
+const aniversarios = new Map();
+const listasPresenca = new Map();
+const lembretesAtivos = new Map();
+const configAnti = new Map();
+
+async function comandosUtilidades(sock, m, from, sender, comando, texto, args, responder) {
+    const tag = (jid) => `@${jid.split('@')[0]}`;
+
+    switch (comando) {
+        case 'cep': {
+            const cep = texto.replace(/\D/g, '');
+            if (cep.length !== 8) return responder('📮 Use: /cep 30130010');
+            try {
+                const { data } = await axios.get(`https://viacep.com.br{cep}/json/`);
+                if (data.erro) return responder('❌ CEP não encontrado.');
+                await responder(`📍 *CEP ${data.cep}*\nRua: ${data.logradouro}\nBairro: ${data.bairro}\nCidade: ${data.localidade} - ${data.uf}`);
+            } catch { await responder('❌ Erro ao buscar CEP.'); }
             break;
         }
 
-        case 'afk': case 'ausente': {
-            listaAfk.set(sender, texto || 'Sem motivo informado');
-            await responder(`💤 Você ficou ausente (AFK).\nMotivo: *${texto || 'Sem motivo'}*`);
+        case 'ddd': {
+            const ddd = texto.replace(/\D/g, '');
+            if (ddd.length !== 2) return responder('📞 Use: /ddd 21');
+            try {
+                const { data } = await axios.get(`https://brasilapi.com.br{ddd}`);
+                await responder(`📞 *DDD ${ddd} (${data.state})*\nCidades: ${data.cities.slice(0, 15).join(', ')}...`);
+            } catch { await responder('❌ DDD não encontrado.'); }
             break;
         }
 
-        case 'niver': case 'aniversario': {
-            const dataNiver = args[0];
-            if (!dataNiver || !dataNiver.includes('/')) return responder('🎂 Use: `/niver 25/12`');
-            const alvo = m.message.extendedTextMessage?.contextInfo?.mentionedJid?.[0] || sender;
-            const lista = aniversarios.get(from) || new Map();
-            lista.set(alvo, dataNiver);
-            aniversarios.set(from, lista);
-            await sock.sendMessage(from, { text: `🎂 Aniversário de ${tag(alvo)} salvo para *${dataNiver}*!`, mentions: [alvo] }, { quoted: m });
+        case 'moedas': case 'dolar': case 'euro': case 'bitcoin': case 'cotacao': {
+            try {
+                const { data } = await axios.get('https://awesomeapi.com.br');
+                await responder(`💰 *COTAÇÕES HOJE*\n\n🇺🇸 Dólar: R$ ${parseFloat(data.USDBRL.bid).toFixed(2)}\n🇪🇺 Euro: R$ ${parseFloat(data.EURBRL.bid).toFixed(2)}\n₿ Bitcoin: R$ ${parseFloat(data.BTCBRL.bid).toLocaleString('pt-BR')}`);
+            } catch { await responder('❌ Erro ao buscar cotações.'); }
             break;
         }
 
-        case 'aniversarios': case 'nivers': {
-            const lista = aniversarios.get(from);
-            if (!lista || !lista.size) return responder('🎂 Nenhum aniversário cadastrado aqui.');
-            const linhas = [...lista.entries()].map(([id, dt]) => `• ${dt} - ${tag(id)}`).join('\n');
-            await sock.sendMessage(from, { text: `🎉 *ANIVERSARIANTES:*\n\n${linhas}`, mentions: [...lista.keys()] }, { quoted: m });
+        case 'converter': case 'conversao': {
+            const [valor, de, para] = args;
+            if (!valor || !de || !para) return responder('💱 Use: /converter 100 usd brl');
+            try {
+                const par = `${de.toUpperCase()}-${para.toUpperCase()}`;
+                const { data } = await axios.get(`https://awesomeapi.com.br{par}`);
+                const cot = parseFloat(data[`${de.toUpperCase()}${para.toUpperCase()}`].bid);
+                await responder(`💱 ${valor} ${de.toUpperCase()} = *${(parseFloat(valor) * cot).toFixed(2)} ${para.toUpperCase()}*`);
+            } catch { await responder('❌ Moedas inválidas.'); }
             break;
         }
 
-        case 'lembrete': case 'lembrar': {
-            const tempoStr = args[0]?.toLowerCase();
-            const msgLembrete = args.slice(1).join(' ');
-            if (!tempoStr || !msgLembrete) return responder('⏰ Use: `/lembrete 30min texto` ou `/lembrete 2h texto`');
-            let ms = 0;
-            if (tempoStr.endsWith('min')) ms = parseInt(tempoStr) * 60000;
-            else if (tempoStr.endsWith('h')) ms = parseInt(tempoStr) * 3600000;
-            else ms = parseInt(tempoStr) * 60000;
-            if (isNaN(ms) || ms <= 0) return responder('❌ Tempo inválido! Ex: `10min` ou `2h`.');
-
-            const userLemb = lembretesAtivos.get(sender) || [];
-            const idTimer = setTimeout(async () => {
-                await sock.sendMessage(from, { text: `⏰ *LEMBRETE* ${tag(sender)}:\n${msgLembrete}`, mentions: [sender] });
-            }, ms);
-            userLemb.push({ texto: msgLembrete, tempo: tempoStr, timer: idTimer });
-            lembretesAtivos.set(sender, userLemb);
-            await responder(`✅ Lembrete criado para daqui a *${tempoStr}*!`);
+        case 'clima': case 'tempo': case 'previsao': {
+            if (!texto) return responder('🌦️ Use: /clima Rio de Janeiro');
+            try {
+                const { data } = await axios.get(`https://wttr.in{encodeURIComponent(texto)}?format=j1`);
+                const c = data.current_condition[0];
+                await responder(`🌍 *Clima em ${texto}*\n🌡️ Temp: ${c.temp_C}°C (Sensação: ${c.FeelsLikeC}°C)\n💧 Umidade: ${c.humidity}%`);
+            } catch { await responder('❌ Cidade não encontrada.'); }
             break;
         }
 
-        case 'lembretes': case 'meuslembretes': {
-            const userLemb = lembretesAtivos.get(sender) || [];
-            if (!userLemb.length) return responder('📭 Você não tem lembretes ativos.');
-            await responder(`⏰ *SEUS LEMBRETES:*\n\n${userLemb.map((l, i) => `*${i + 1}.* (${l.tempo}) ${l.texto}`).join('\n')}`);
+        case 'feriados': case 'feriado': {
+            try {
+                const ano = new Date().getFullYear();
+                const { data } = await axios.get(`https://brasilapi.com.br{ano}`);
+                const lista = data.map(f => `• ${f.date.split('-').reverse().join('/')} - ${f.name}`).join('\n');
+                await responder(`📅 *FERIADOS ${ano}:*\n\n${lista}`);
+            } catch { await responder('❌ Erro ao buscar feriados.'); }
             break;
         }
 
-        case 'cancelarlembrete': case 'rmlembrete': {
-            const idx = parseInt(texto) - 1;
-            const userLemb = lembretesAtivos.get(sender) || [];
-            if (!userLemb[idx]) return responder('❌ Número inválido. Veja em `/lembretes`.');
-            clearTimeout(userLemb[idx].timer);
-            userLemb.splice(idx, 1);
-            await responder('🗑️ Lembrete cancelado!');
+        case 'wiki': case 'wikipedia': {
+            if (!texto) return responder('📚 Use: /wiki Brasil');
+            try {
+                const { data } = await axios.get(`https://wikipedia.org{encodeURIComponent(texto)}`);
+                await responder(`📖 *${data.title}*\n\n${data.extract}`);
+            } catch { await responder('❌ Artigo não encontrado.'); }
             break;
         }
 
-        case 'lista': case 'presenca': {
-            if (!texto) return responder('📋 Use: `/lista Churrasco | 10` (o limite de vagas é opcional)');
-            const [titulo, vagas] = texto.split('|').map(s => s.trim());
-            listasPresenca.set(from, { titulo, vagas: parseInt(vagas) || 0, participantes: [] });
-            await responder(`📋 *LISTA ABERTA: ${titulo}*\nVagas: ${vagas || 'Ilimitadas'}\n\nDigite \`/vou\` para entrar!`);
+        case 'encurtar': case 'encurtarlink': {
+            if (!texto.startsWith('http')) return responder('🔗 Use: /encurtar https://site.com');
+            try {
+                const { data } = await axios.get(`https://tinyurl.com{encodeURIComponent(texto)}`);
+                await responder(`🔗 *Link encurtado:*\n${data}`);
+            } catch { await responder('❌ Erro ao encurtar link.'); }
             break;
         }
 
-        case 'vou': case 'euvou': {
-            const l = listasPresenca.get(from);
-            if (!l) return responder('❌ Nenhuma lista aberta no momento.');
-            if (l.participantes.includes(sender)) return responder('✅ Você já está na lista!');
-            if (l.vagas > 0 && l.participantes.length >= l.vagas) return responder('🚫 Lista lotada!');
-            l.participantes.push(sender);
-            const nomes = l.participantes.map((id, i) => `${i + 1}. ${tag(id)}`).join('\n');
-            await sock.sendMessage(from, { text: `📋 *${l.titulo}*\n\n${nomes}`, mentions: l.participantes }, { quoted: m });
+        case 'calc': case 'calcular': case 'conta': {
+            if (!texto) return responder('🧮 Use: /calc 25 * 4');
+            try {
+                const expr = texto.replace(/[^0-9+\-*/().% ]/g, '');
+                const res = Function(`"use strict"; return (${expr})`)();
+                await responder(`🧮 ${expr} = *${res}*`);
+            } catch { await responder('❌ Conta inválida.'); }
             break;
         }
 
-        case 'naovou': {
-            const l = listasPresenca.get(from);
-            if (!l) return responder('❌ Nenhuma lista aberta.');
-            l.participantes = l.participantes.filter(id => id !== sender);
-            await responder('❌ Você saiu da lista.');
+        case 'signo': case 'horoscopo': {
+            const [dia, mes] = texto.split('/').map(Number);
+            if (!dia || !mes || mes < 1 || mes > 12) return responder('♈ Use: /signo 25/12');
+            const signos = [
+                [20, 'Capricórnio ♑'], [19, 'Aquário ♒'], [20, 'Peixes ♓'], [20, 'Áries ♈'],
+                [20, 'Touro ♉'], [20, 'Gêmeos ♊'], [22, 'Câncer ♋'], [22, 'Leão ♌'],
+                [22, 'Virgem ♍'], [22, 'Libra ♎'], [21, 'Escorpião ♏'], [21, 'Sagitário ♐'], [31, 'Capricórnio ♑']
+            ];
+            const signo = dia <= signos[mes - 1][0] ? signos[mes - 1][1] : signos[mes][1];
+            await responder(`✨ Seu signo é: *${signo}*`);
             break;
         }
-
-        case 'fecharlista': case 'encerrarlista': {
-            listasPresenca.delete(from);
-            await responder('🔒 Lista de presença encerrada!');
-            break;
-        }
-
-        case 'fazernick': case 'nick': case 'fontes': {
-            if (!texto) return responder('✨ Use: `/fazernick Seu Nome`');
-            const mapa = { a:'α', b:'в', c:'¢', d:'∂', e:'є', f:'ƒ', g:'g', h:'н', i:'ι', j:'נ', k:'к', l:'ℓ', m:'м', n:'η', o:'σ', p:'ρ', q:'q', r:'я', s:'ѕ', t:'т', u:'υ', v:'ν', w:'ω', x:'χ', y:'у', z:'z' };
-            const estilizado = texto.toLowerCase().split('').map(c => mapa[c] || c).join('');
-            await responder(`✨ *Nick gerado:*\n\n• ꧁${estilizado}꧂\n• ★彡[${texto}]彡★\n• 么 ${estilizado}`);
-            break;
-        }
-
-        case 'tagme': case 'marcarme': {
-            await sock.sendMessage(from, { text: `👋 Olá ${tag(sender)}!`, mentions: [sender] }, { quoted: m });
-            break;
-        }
-
-        case 'wame': case 'linkzap': {
-            const alvo = m.message.extendedTextMessage?.contextInfo?.mentionedJid?.[0] || sender;
-            const num = alvo.split('@')[0];
-            await responder(`📲 *Link direto:*\nhttps://wa.me{num}`);
-            break;
-        }
-    }
-}
-
-module.exports = { comandosUtilidades, notasGrupo, listaAfk };
         case 'ytsearch': case 'yts': case 'yt': case 'buscayt': {
-            if (!texto) return responder('🔎 Use: `/ytsearch nome da música`');
+            if (!texto) return responder('🔎 Use: /ytsearch nome da música');
             const r = await yts(texto);
             const lista = r.videos.slice(0, 5).map((v, i) => `*${i + 1}.* ${v.title} (${v.timestamp})\n🔗 ${v.url}`).join('\n\n');
             await responder(`🎬 *RESULTADOS YOUTUBE:*\n\n${lista}`);
@@ -132,7 +126,7 @@ module.exports = { comandosUtilidades, notasGrupo, listaAfk };
         }
 
         case 'play': case 'musica': case 'tocar': case 'ytmp3': {
-            if (!texto) return responder('🎵 Use: `/play nome ou link`');
+            if (!texto) return responder('🎵 Use: /play nome ou link');
             await responder('⏳ Buscando e baixando áudio...');
             try {
                 const r = await yts(texto);
@@ -141,17 +135,13 @@ module.exports = { comandosUtilidades, notasGrupo, listaAfk };
                 const stream = ytdl(video.url, { filter: 'audioonly', quality: 'highestaudio' });
                 const chunks = [];
                 for await (const chunk of stream) chunks.push(chunk);
-                await sock.sendMessage(from, {
-                    audio: Buffer.concat(chunks),
-                    mimetype: 'audio/mp4',
-                    fileName: `${video.title}.mp3`
-                }, { quoted: m });
-            } catch { await responder('❌ Erro ao baixar o áudio do YouTube.'); }
+                await sock.sendMessage(from, { audio: Buffer.concat(chunks), mimetype: 'audio/mp4', fileName: `${video.title}.mp3` }, { quoted: m });
+            } catch { await responder('❌ Erro ao baixar o áudio.'); }
             break;
         }
 
         case 'playvideo': case 'ytmp4': case 'ytvideo': {
-            if (!texto) return responder('🎥 Use: `/playvideo nome ou link`');
+            if (!texto) return responder('🎥 Use: /playvideo nome ou link');
             await responder('⏳ Buscando e baixando vídeo...');
             try {
                 const r = await yts(texto);
@@ -160,16 +150,13 @@ module.exports = { comandosUtilidades, notasGrupo, listaAfk };
                 const stream = ytdl(video.url, { filter: 'audioandvideo', quality: 'lowest' });
                 const chunks = [];
                 for await (const chunk of stream) chunks.push(chunk);
-                await sock.sendMessage(from, {
-                    video: Buffer.concat(chunks),
-                    caption: `🎬 *${video.title}*`
-                }, { quoted: m });
+                await sock.sendMessage(from, { video: Buffer.concat(chunks), caption: `🎬 *${video.title}*` }, { quoted: m });
             } catch { await responder('❌ Erro ao baixar o vídeo.'); }
             break;
         }
 
         case 'baixar': case 'download': case 'dl': case 'tiktok': case 'insta': case 'reels': {
-            if (!texto.startsWith('http')) return responder('📥 Use: `/baixar <link do TikTok, Insta, X ou Kwai>`');
+            if (!texto.startsWith('http')) return responder('📥 Use: /baixar <link>');
             await responder('⏳ Baixando vídeo...');
             try {
                 const { data } = await axios.get(`https://tikwm.com{encodeURIComponent(texto)}`);
@@ -185,7 +172,7 @@ module.exports = { comandosUtilidades, notasGrupo, listaAfk };
         case 'falar': case 'tts': case 'voz': {
             const q = m.message.extendedTextMessage?.contextInfo?.quotedMessage;
             const fala = texto || q?.conversation || q?.extendedTextMessage?.text;
-            if (!fala) return responder('🗣️ Use: `/falar seu texto` ou responda uma mensagem.');
+            if (!fala) return responder('🗣️ Use: /falar seu texto ou responda uma mensagem.');
             const url = `https://google.com{encodeURIComponent(fala.slice(0, 200))}&tl=pt-BR&client=tw-ob`;
             await sock.sendMessage(from, { audio: { url }, mimetype: 'audio/mp4', ptt: true }, { quoted: m });
             break;
@@ -194,7 +181,7 @@ module.exports = { comandosUtilidades, notasGrupo, listaAfk };
         case 'tomp3': case 'mp3': case 'toaudio': {
             const q = m.message.extendedTextMessage?.contextInfo?.quotedMessage;
             const vid = m.message.videoMessage || q?.videoMessage;
-            if (!vid) return responder('🎵 Responda a um vídeo com `/tomp3`!');
+            if (!vid) return responder('🎵 Responda a um vídeo com /tomp3!');
             const stream = await downloadContentFromMessage(vid, 'video');
             let buf = Buffer.from([]);
             for await (const c of stream) buf = Buffer.concat([buf, c]);
@@ -209,10 +196,25 @@ module.exports = { comandosUtilidades, notasGrupo, listaAfk };
             });
             break;
         }
+        case 'antiapagar': {
+            const atual = configAnti.get(from) || { antiapagar: false, antieditar: false };
+            atual.antiapagar = args[0]?.toLowerCase() === 'on';
+            configAnti.set(from, atual);
+            await responder(`🕵️ Anti-apagar *${atual.antiapagar ? 'ATIVADO' : 'DESATIVADO'}*.`);
+            break;
+        }
+
+        case 'antieditar': {
+            const atual = configAnti.get(from) || { antiapagar: false, antieditar: false };
+            atual.antieditar = args[0]?.toLowerCase() === 'on';
+            configAnti.set(from, atual);
+            await responder(`✏️ Anti-editar *${atual.antieditar ? 'ATIVADO' : 'DESATIVADO'}*.`);
+            break;
+        }
 
         case 'notas': case 'anotacoes': {
             const lista = notasGrupo.get(from) || [];
-            if (!lista.length) return responder('📭 Nenhuma anotação neste chat. Admins usam `/anotar texto`.');
+            if (!lista.length) return responder('📭 Nenhuma anotação neste chat. Admins usam /anotar texto.');
             await responder(`📒 *ANOTAÇÕES:*\n\n${lista.map((n, i) => `*${i + 1}.* ${n}`).join('\n')}`);
             break;
         }
@@ -224,7 +226,7 @@ module.exports = { comandosUtilidades, notasGrupo, listaAfk };
         }
 
         case 'niver': case 'aniversario': {
-            if (!texto) return responder('🎂 Use: `/niver 25/12`');
+            if (!texto) return responder('🎂 Use: /niver 25/12');
             const alvo = m.message.extendedTextMessage?.contextInfo?.mentionedJid?.[0] || sender;
             const mapa = aniversarios.get(from) || new Map();
             mapa.set(alvo, texto.split(' ')[0]);
@@ -245,7 +247,7 @@ module.exports = { comandosUtilidades, notasGrupo, listaAfk };
             const tempoStr = args[0]?.toLowerCase() || '';
             const msgLembrete = args.slice(1).join(' ');
             const num = parseInt(tempoStr);
-            if (!num || !msgLembrete) return responder('⏰ Use: `/lembrete 30min Estudar` ou `/lembrete 2h Reunião`');
+            if (!num || !msgLembrete) return responder('⏰ Use: /lembrete 30min Estudar ou /lembrete 2h Reunião');
             const ms = tempoStr.includes('h') ? num * 3600000 : num * 60000;
             const id = Date.now().toString().slice(-4);
             const timer = setTimeout(async () => {
@@ -265,25 +267,26 @@ module.exports = { comandosUtilidades, notasGrupo, listaAfk };
         }
 
         case 'cancelarlembrete': case 'rmlembrete': {
-            const item = lembretesAtivos.get(texto.replace('#', '').trim());
+            const idBusca = texto.replace('#', '').trim();
+            const item = lembretesAtivos.get(idBusca);
             if (!item || item.sender !== sender) return responder('❌ Lembrete não encontrado.');
             clearTimeout(item.timer);
-            lembretesAtivos.delete(texto.replace('#', '').trim());
+            lembretesAtivos.delete(idBusca);
             await responder('🗑️ Lembrete cancelado!');
             break;
         }
 
         case 'lista': case 'presenca': {
-            if (!texto) return responder('📋 Use: `/lista Futebol Quinta | 10`');
+            if (!texto) return responder('📋 Use: /lista Futebol Quinta | 10');
             const [titulo, vagas] = texto.split('|').map(s => s.trim());
             listasPresenca.set(from, { titulo, vagas: parseInt(vagas) || 0, nomes: [] });
-            await responder(`📋 *LISTA ABERTA: ${titulo.toUpperCase()}*\nVagas: ${vagas || 'Ilimitadas'}\n\nUse \`/vou\` para entrar ou \`/naovou\` para sair.`);
+            await responder(`📋 *LISTA ABERTA: ${titulo.toUpperCase()}*\nVagas: ${vagas || 'Ilimitadas'}\n\nUse /vou para entrar ou /naovou para sair.`);
             break;
         }
 
         case 'vou': case 'euvou': {
             const l = listasPresenca.get(from);
-            if (!l) return responder('❌ Nenhuma lista aberta. Crie com `/lista Título`.');
+            if (!l) return responder('❌ Nenhuma lista aberta. Crie com /lista Título.');
             if (!l.nomes.includes(sender)) l.nomes.push(sender);
             const txt = l.nomes.map((id, i) => `${i + 1}. ${tag(id)}`).join('\n');
             await sock.sendMessage(from, { text: `📋 *${l.titulo.toUpperCase()}*\n\n${txt}`, mentions: l.nomes }, { quoted: m });
@@ -305,7 +308,7 @@ module.exports = { comandosUtilidades, notasGrupo, listaAfk };
         }
 
         case 'fazernick': case 'nick': case 'fontes': {
-            if (!texto) return responder('✨ Use: `/fazernick Davi`');
+            if (!texto) return responder('✨ Use: /fazernick Davi');
             const estilos = [
                 texto.toUpperCase().split('').join(' '),
                 `꧁༒☬ ${texto} ☬༒꧂`,
@@ -330,4 +333,4 @@ module.exports = { comandosUtilidades, notasGrupo, listaAfk };
     }
 }
 
-module.exports = { comandosUtilidades, notasGrupo };
+module.exports = { comandosUtilidades, notasGrupo, configAnti };
